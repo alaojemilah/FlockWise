@@ -240,7 +240,21 @@ pages = [
 
 with st.sidebar:
     st.markdown("# 🐔 FlockWise")
-    st.caption("Know Your Flock. Grow Your Farm.")
+    st.markdown(
+    """
+    <p style="
+        color: #A4DC45;
+        font-size: 15px;
+        font-weight: 700;
+        margin-top: -8px;
+        margin-bottom: 18px;
+        letter-spacing: 0.3px;
+    ">
+        Know Your Flock. Grow Your Farm.
+    </p>
+    """,
+    unsafe_allow_html=True,
+)
 
     st.divider()
 
@@ -862,6 +876,7 @@ def render_records():
 # ANALYTICS
 # =========================================================
 
+    
 def render_analytics():
 
     st.title("Production Analytics")
@@ -875,94 +890,12 @@ def render_analytics():
     flocks = get_all_flocks()
     farms = get_all_farms()
 
-    if not records:
-
+    if not flocks and not records:
         st.info(
-            "No saved daily records are available yet. "
-            "Add records under the Records page to see analytics."
+            "No farm or flock records are available yet. "
+            "Register a farm and flock, then add daily records."
         )
-
         return
-
-    total_mortality = sum(
-        int(value(record, "mortality", 0) or 0)
-        for record in records
-    )
-
-    total_culling = sum(
-        int(value(record, "culling", 0) or 0)
-        for record in records
-    )
-
-    total_feed = sum(
-        float(value(record, "feed_kg", 0) or 0)
-        for record in records
-    )
-
-    total_water = sum(
-        float(value(record, "water_liters", 0) or 0)
-        for record in records
-    )
-
-    total_eggs = sum(
-        int(value(record, "eggs_collected", 0) or 0)
-        for record in records
-    )
-
-    total_cracked = sum(
-        int(value(record, "cracked_eggs", 0) or 0)
-        for record in records
-    )
-
-    st.subheader("Overall Recorded Figures")
-
-    columns = st.columns(3)
-
-    columns[0].metric(
-        "Total Mortality",
-        f"{total_mortality:,}",
-    )
-
-    columns[1].metric(
-        "Total Culling",
-        f"{total_culling:,}",
-    )
-
-    columns[2].metric(
-        "Eggs Collected",
-        f"{total_eggs:,}",
-    )
-
-    columns = st.columns(3)
-
-    columns[0].metric(
-        "Feed Consumed",
-        f"{total_feed:,.1f} kg",
-    )
-
-    columns[1].metric(
-        "Water Consumed",
-        f"{total_water:,.1f} L",
-    )
-
-    columns[2].metric(
-        "Cracked Eggs",
-        f"{total_cracked:,}",
-    )
-
-    if total_eggs > 0:
-
-        cracked_percentage = (
-            total_cracked / total_eggs
-        ) * 100
-
-        st.metric(
-            "Cracked Eggs Percentage",
-            f"{cracked_percentage:.2f}%",
-        )
-
-    st.divider()
-    st.subheader("Flock Record Summary")
 
     flock_lookup = {
         str(value(flock, "id")): flock
@@ -982,74 +915,299 @@ def render_analytics():
             "eggs": 0,
             "feed_kg": 0.0,
             "water_liters": 0.0,
+            "cracked": 0,
+            "live_bird_days": 0,
+            "production_eggs": 0,
         }
     )
 
+    daily_data = defaultdict(dict)
+
+    total_mortality = 0
+    total_culling = 0
+    total_feed = 0.0
+    total_water = 0.0
+    total_eggs = 0
+    total_cracked = 0
+
+    # Collect saved daily records.
     for record in records:
 
         flock_id = str(value(record, "flock_id"))
 
-        summaries[flock_id]["records"] += 1
+        mortality = int(value(record, "mortality", 0) or 0)
+        culling = int(value(record, "culling", 0) or 0)
+        eggs = int(value(record, "eggs_collected", 0) or 0)
+        cracked = int(value(record, "cracked_eggs", 0) or 0)
+        feed = float(value(record, "feed_kg", 0) or 0)
+        water = float(value(record, "water_liters", 0) or 0)
 
-        summaries[flock_id]["mortality"] += int(
-            value(record, "mortality", 0) or 0
-        )
+        summary = summaries[flock_id]
 
-        summaries[flock_id]["culling"] += int(
-            value(record, "culling", 0) or 0
-        )
+        summary["records"] += 1
+        summary["mortality"] += mortality
+        summary["culling"] += culling
+        summary["eggs"] += eggs
+        summary["cracked"] += cracked
+        summary["feed_kg"] += feed
+        summary["water_liters"] += water
 
-        summaries[flock_id]["eggs"] += int(
-            value(record, "eggs_collected", 0) or 0
-        )
+        total_mortality += mortality
+        total_culling += culling
+        total_eggs += eggs
+        total_cracked += cracked
+        total_feed += feed
+        total_water += water
 
-        summaries[flock_id]["feed_kg"] += float(
-            value(record, "feed_kg", 0) or 0
-        )
+        record_date = value(record, "record_date")
 
-        summaries[flock_id]["water_liters"] += float(
-            value(record, "water_liters", 0) or 0
-        )
+        if record_date:
 
+            date_key = str(record_date)
+
+            day = daily_data[flock_id].setdefault(
+                date_key,
+                {
+                    "mortality": 0,
+                    "culling": 0,
+                    "eggs": 0,
+                }
+            )
+
+            day["mortality"] += mortality
+            day["culling"] += culling
+            day["eggs"] += eggs
+
+    # Include registered flocks even if they have no daily records.
+    for flock in flocks:
+        flock_id = str(value(flock, "id"))
+        _ = summaries[flock_id]
+
+    total_birds_left = 0
+    total_live_bird_days = 0
+    total_production_eggs = 0
+
+    production_trend = defaultdict(int)
     summary_rows = []
 
+    # Calculate population and production separately for each flock.
     for flock_id, summary in summaries.items():
 
         flock = flock_lookup.get(flock_id)
 
-        farm = (
-            farm_lookup.get(str(value(flock, "farm_id")))
-            if flock else None
+        if flock:
+
+            initial_population = int(
+                value(flock, "initial_population", 0) or 0
+            )
+
+            production_type = str(
+                value(flock, "production_type", "")
+            ).strip().lower()
+
+            flock_name = display_name(flock)
+
+            farm = farm_lookup.get(
+                str(value(flock, "farm_id"))
+            )
+
+            farm_name = display_name(farm) if farm else "Unknown"
+
+        else:
+
+            initial_population = 0
+            production_type = ""
+            flock_name = f"Flock {flock_id}"
+            farm_name = "Unknown"
+
+        # Current population after all recorded losses.
+        birds_left = max(
+            0,
+            initial_population
+            - summary["mortality"]
+            - summary["culling"]
+        )
+
+        total_birds_left += birds_left
+
+        # Egg production applies only to layers and breeders.
+        flock_live_bird_days = 0
+        flock_production_eggs = 0
+        live_birds = initial_population
+
+        if production_type in ("layers", "breeders"):
+
+            for date_key in sorted(daily_data[flock_id]):
+
+                day = daily_data[flock_id][date_key]
+
+                # Opening population before current-day losses.
+                flock_live_bird_days += live_birds
+
+                flock_production_eggs += day["eggs"]
+
+                production_trend[date_key] += day["eggs"]
+
+                # Current-day losses affect subsequent days.
+                live_birds = max(
+                    0,
+                    live_birds
+                    - day["mortality"]
+                    - day["culling"]
+                )
+
+        summary["live_bird_days"] = flock_live_bird_days
+        summary["production_eggs"] = flock_production_eggs
+
+        total_live_bird_days += flock_live_bird_days
+        total_production_eggs += flock_production_eggs
+
+        egg_production = (
+            flock_production_eggs / flock_live_bird_days * 100
+            if flock_live_bird_days > 0
+            else None
         )
 
         summary_rows.append({
-            "Flock": (
-                display_name(flock)
-                if flock else f"Flock {flock_id}"
-            ),
-            "Farm": (
-                display_name(farm)
-                if farm else "Unknown"
-            ),
+            "Flock": flock_name,
+            "Farm": farm_name,
             "Records": summary["records"],
+            "Birds Left": birds_left,
             "Mortality": summary["mortality"],
             "Culling": summary["culling"],
             "Eggs Collected": summary["eggs"],
+            "Egg Production (%)": (
+                f"{egg_production:.2f}%"
+                if egg_production is not None
+                else "N/A"
+            ),
+            "Live Bird Days": flock_live_bird_days,
             "Feed (kg)": round(summary["feed_kg"], 2),
             "Water (L)": round(summary["water_liters"], 2),
         })
 
-    st.dataframe(
-        summary_rows,
-        use_container_width=True,
-        hide_index=True,
+    overall_egg_production = (
+        total_production_eggs / total_live_bird_days * 100
+        if total_live_bird_days > 0
+        else None
     )
+
+    cracked_percentage = (
+        total_cracked / total_eggs * 100
+        if total_eggs > 0
+        else 0
+    )
+
+    # Overall recorded figures.
+    st.subheader("Overall Recorded Figures")
+
+    columns = st.columns(3)
+
+    columns[0].metric(
+        "Current Birds Left",
+        f"{total_birds_left:,}",
+    )
+
+    columns[1].metric(
+        "Total Mortality",
+        f"{total_mortality:,}",
+    )
+
+    columns[2].metric(
+        "Total Culling",
+        f"{total_culling:,}",
+    )
+
+    columns = st.columns(3)
+
+    columns[0].metric(
+        "Eggs Collected",
+        f"{total_eggs:,}",
+    )
+
+    columns[1].metric(
+        "Egg Production",
+        (
+            f"{overall_egg_production:.2f}%"
+            if overall_egg_production is not None
+            else "N/A"
+        ),
+    )
+
+    columns[2].metric(
+        "Live Bird Days",
+        f"{total_live_bird_days:,}",
+    )
+
+    columns = st.columns(3)
+
+    columns[0].metric(
+        "Feed Consumed",
+        f"{total_feed:,.1f} kg",
+    )
+
+    columns[1].metric(
+        "Water Consumed",
+        f"{total_water:,.1f} L",
+    )
+
+    columns[2].metric(
+        "Cracked Eggs",
+        f"{total_cracked:,}",
+    )
+
+    st.metric(
+        "Cracked Eggs Percentage",
+        f"{cracked_percentage:.2f}%",
+    )
+
+    # Production trend.
+    st.divider()
+    st.subheader("Egg Production Trend")
+
+    if production_trend:
+
+        trend_rows = [
+            {
+                "Date": date_key,
+                "Eggs Collected": eggs,
+            }
+            for date_key, eggs in sorted(production_trend.items())
+        ]
+
+        st.line_chart(
+            trend_rows,
+            x="Date",
+            y="Eggs Collected",
+        )
+
+    else:
+
+        st.info(
+            "No dated layer or breeder production records "
+            "are available for the trend chart."
+        )
+
+    # Flock-level summary.
+    st.divider()
+    st.subheader("Flock Record Summary")
+
+    if summary_rows:
+        st.dataframe(
+            summary_rows,
+            use_container_width=True,
+            hide_index=True,
+       )
+    else:
+        st.info("No flock records are available for the summary.")
 
     st.caption(
-        "Figures are totals from saved daily records. "
-        "They are not estimates of unrecorded farm activity."
+        "Figures are calculated from saved daily records. "
+        "Bird population includes all registered flocks. "
+        "Egg production includes layers and breeders only. "
+        "Records without dates are excluded from live-bird-day "
+        "and production-rate calculations."
     )
-
 
 # =========================================================
 # AI ASSISTANT
